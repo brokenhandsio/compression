@@ -20,4 +20,6 @@ public struct StreamStep: Sendable {
         self.consumed = consumed
         self.status = status
     }
+
+    static let initial = Self(consumed: 0, status: .awaitingInput)
 }
