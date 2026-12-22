@@ -1,5 +1,5 @@
-import Testing
 import CompressionZstd
+import Testing
 
 @Suite("Zstd Streaming Compression Tests")
 struct ZstdStreamingCompressionTests {

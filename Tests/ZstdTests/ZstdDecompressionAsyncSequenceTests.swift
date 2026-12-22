@@ -1,3 +1,5 @@
+import AsyncStreaming
+import BasicContainers
 import CompressionCore
 import CompressionZstd
 import Testing
@@ -9,6 +11,7 @@ struct ZstdDecompressionAsyncSequenceTests {
         let data = Array(repeating: UInt8(0x61), count: 50_000)
 
         let compressedStream = makeStream(for: data, chunkSize: 1024).compressed(using: .zstd())
+
         var compressed = [UInt8]()
         for try await chunk in compressedStream {
             compressed.append(contentsOf: chunk)
@@ -237,6 +240,48 @@ struct ZstdDecompressionAsyncSequenceTests {
             output.append(contentsOf: chunk)
         }
         #expect(output == data)
+    }
+
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, tvOS 27.0, visionOS 27.0, *)
+    @Test("Caller async writer")
+    func callerAsyncWriter() async throws {
+        let data = pseudoRandomBytes(count: 300_000)
+
+        let received = SinkWriter.Received()
+        let downstream = SinkWriter(buffer: received)
+        var writer = CallerCompressionWriter<Zstd, SinkWriter>(configuration: .init(), downstream: downstream)
+
+        for i in stride(from: 0, to: data.count, by: 100) {
+            var chunk = UniqueArray<UInt8>(copying: data[i..<min(i + 100, data.count)])
+            try await writer.write(buffer: &chunk)
+        }
+        try await writer.finish()
+
+        let decompressed = try Zstd.Decompressor(configuration: .zstd())
+            .decompress(received.bytes)
+        #expect(decompressed == data)
+    }
+
+    @available(macOS 27.0, iOS 27.0, watchOS 27.0, tvOS 27.0, visionOS 27.0, *)
+    @Test("Async reader")
+    func asyncReader() async throws {
+        let data = pseudoRandomBytes(count: 300_000)
+
+        let compressed = try Zstd.Compressor().compress(data)
+        let upstream = UniqueArrayAsyncReader(storage: .init(copying: compressed))
+
+        var decompressed = [UInt8]()
+        var reader = DecompressionReader<Zstd, UniqueArrayAsyncReader>(configuration: .zstd(), upstream: upstream)
+
+        var done = false
+        while !done {
+            try await reader.read { buffer, finalElement in
+                for i in 0..<buffer.count { decompressed.append(buffer[i]) }
+                done = finalElement != nil
+            }
+        }
+
+        #expect(decompressed == data)
     }
 
     private func makeStream(chunks: [[UInt8]]) -> AsyncStream<[UInt8]> {

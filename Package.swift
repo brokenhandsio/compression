@@ -12,6 +12,10 @@ let package = Package(
     ],
     products: [
         .library(
+            name: "CompressionCore",
+            targets: ["CompressionCore"]
+        ),
+        .library(
             name: "CompressionDeflate",
             targets: ["CompressionDeflate"]
         ),
@@ -24,9 +28,19 @@ let package = Package(
             targets: ["CompressionCore", "CompressionFoundationCompat"]
         ),
     ],
+    dependencies: [
+        .package(
+            url: "https://github.com/apple/swift-async-algorithms.git",
+            exact: "1.1.7",
+            traits: ["UnstableAsyncStreaming"]
+        )
+    ],
     targets: [
         .target(
             name: "CompressionCore",
+            dependencies: [
+                .product(name: "AsyncStreaming", package: "swift-async-algorithms")
+            ],
             swiftSettings: swiftSettings
         ),
         .target(
@@ -95,6 +109,12 @@ var swiftSettings: [SwiftSetting] {
         // https://github.com/swiftlang/swift/issues/88864
         // .enableExperimentalFeature("Embedded"),
         .treatWarning("EmbeddedRestrictions", as: .warning),
+        .enableUpcomingFeature("ExistentialAny"),
+        .enableUpcomingFeature("MemberImportVisibility"),
+        .enableUpcomingFeature("InferIsolatedConformances"),
+        .enableUpcomingFeature("ImmutableWeakCaptures"),
+        .enableExperimentalFeature("NonisolatedNonsendingByDefault"),
+        .enableUpcomingFeature("FullTypedThrows"),
     ]
     #if compiler(>=6.4)
     settings.append(.enableExperimentalFeature("SuppressedAssociatedTypesWithDefaults"))
