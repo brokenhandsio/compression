@@ -1,111 +1,141 @@
-import CZlib
-@_exported import CompressionCore
+@preconcurrency @unsafe import CZlib
+import CompressionCore
 
 extension Deflate {
-    /// Stateless, one-shot deflate compressor.
-    ///
-    /// Each call to `compress` creates and destroys a fresh zlib stream.
-    /// For compressing many chunks as part of a single logical stream - where
-    /// LZ77 context should carry across boundaries - use `Deflate.StreamingCompressor`.
-    public struct Compressor: CompressionCore.Compressor {
-        public let configuration: CompressionConfiguration
+    public struct Compressor: FlushableCompressor, ~Copyable {
+        public let configuration: Deflate.CompressionConfiguration
 
-        public init(configuration: CompressionConfiguration = .default) {
+        @usableFromInline
+        let stream: ZStreamBox
+
+        @usableFromInline
+        var isFinished: Bool
+
+        public init(configuration: Configuration = .default) {
             self.configuration = configuration
-        }
-
-        public func upperBound(forInputSize inputSize: Int) -> Int {
-            precondition(inputSize >= 0, "inputSize must not be negative, got \(inputSize)")
-            // Port of deflateBound
-
-            let fixedLength = inputSize + (inputSize >> 3) + (inputSize >> 8) + (inputSize >> 9) + 4
-            let storeLength = inputSize + (inputSize >> 5) + (inputSize >> 7) + (inputSize >> 11) + 7
-
-            let wrapLength =
-                switch configuration.format {
-                case .raw: 0
-                case .zlib: 6
-                case .gzip: 18
-                }
-
-            let hashBits = configuration.memory.rawValue + 7
-            // w_bits is always 15
-            if hashBits != 8 + 7 {
-                return (15 <= hashBits && configuration.level != .none ? fixedLength : storeLength) + wrapLength
-            }
-
-            return inputSize + (inputSize >> 12) + (inputSize >> 14) + (inputSize >> 25) + 13 - 6
-                + wrapLength
-        }
-
-        public func compress(_ input: some CompressibleInput) throws(Deflate.Error) -> [UInt8] {
-            try input.withSpan { span throws(Deflate.Error) in
-                let bound = upperBound(forInputSize: span.count)
-                return try [UInt8](capacity: bound) { outputSpan throws(Deflate.Error) in
-                    try compress(span, into: &outputSpan)
-                }
-            }
-        }
-
-        public func compress(_ input: some CompressibleInput, into output: inout OutputSpan<UInt8>) throws(Deflate.Error) {
-            try input.withSpan { span throws(Deflate.Error) in
-                try compress(span, into: &output)
-            }
-        }
-
-        /// Compress `input` in one shot, returning a new buffer.
-        ///
-        /// The output size is bounded before allocation using `deflateBound`,
-        /// so there is exactly one output allocation and a single `deflate` call.
-        public func compress(_ input: Span<UInt8>, into output: inout OutputSpan<UInt8>) throws(Deflate.Error) {
-            var stream = unsafe czlib_z_stream()
-            unsafe stream.zalloc = nil
-            unsafe stream.zfree = nil
-            unsafe stream.opaque = nil
+            self.stream = .init()
+            self.isFinished = false
+            unsafe stream.value.zalloc = nil
+            unsafe stream.value.zfree = nil
+            unsafe stream.value.opaque = nil
 
             let rt = unsafe CZlib_deflateInit2(
-                &stream,
+                &stream.value,
                 Int32(configuration.level.rawValue),
                 CZLIB_Z_DEFLATED,
                 configuration.format.windowBits,
                 Int32(configuration.memory.rawValue),
                 configuration.strategy.rawValue,
             )
-            switch rt {
-            case CZLIB_Z_MEM_ERROR: throw .insufficientMemory
-            case CZLIB_Z_OK: break
-            default: throw .internalError
-            }
+            precondition(rt == CZLIB_Z_OK, "deflateInit2 failed: \(rt)")
+        }
 
-            defer {
-                let rt = unsafe czlib_z_deflateEnd(&stream)
-                precondition(rt != CZLIB_Z_STREAM_ERROR, "deflateEnd returned stream error")
-            }
+        deinit {
+            unsafe CZlib.czlib_z_deflateEnd(&stream.value)
+        }
 
-            unsafe stream.avail_in = UInt32(input.count)
-            unsafe stream.next_in = CZlib_voidPtr_to_BytefPtr(input)
+        @inlinable
+        public mutating func compress(
+            _ chunk: Span<UInt8>,
+            into output: inout OutputSpan<UInt8>
+        ) throws(CompressionError<Deflate.Error>) -> StreamStep {
+            precondition(!self.isFinished, "Stream is finished, call reset if you want to start over")
 
-            unsafe try output.withUnsafeMutableBufferPointer { tail, initializedCount throws(Deflate.Error) in
-                let free = tail.count - initializedCount
-                guard free > 0, let base = tail.baseAddress else { throw .outputBufferTooSmall }
-                let dest = unsafe base + initializedCount
+            guard !output.isFull else { return .init(consumed: 0, status: .outputIsFull) }
 
-                unsafe stream.avail_out = UInt32(free)
-                unsafe stream.next_out = CZlib_voidPtr_to_BytefPtr_mut(dest, free)
+            unsafe stream.value.avail_in = UInt32(chunk.count)
+            unsafe stream.value.next_in = CZlib_voidPtr_to_BytefPtr(chunk)
 
-                let result = unsafe czlib_z_deflate(&stream, CZLIB_Z_FINISH)
+            loop: repeat {
+                let status = try deflateStep(flag: CZLIB_Z_NO_FLUSH, into: &output)
 
-                switch result {
-                case CZLIB_Z_STREAM_END: break
-                case CZLIB_Z_DATA_ERROR: throw .corruptData
-                case CZLIB_Z_OK: throw .outputBufferTooSmall  // since we use Z_FINISH
-                case CZLIB_Z_BUF_ERROR: throw .outputBufferTooSmall
-                case CZLIB_Z_MEM_ERROR: throw .insufficientMemory
-                default: throw .internalError
+                switch status {
+                case CZLIB_Z_OK, CZLIB_Z_BUF_ERROR:
+                    if output.freeCapacity == 0 {
+                        break loop
+                    }
+                default:
+                    throw .init(.codec, underlying: .init(code: status))
                 }
+            } while unsafe (stream.value.avail_in > 0 || stream.value.avail_out == 0)
 
-                let written = free - Int(unsafe stream.avail_out)
-                initializedCount += written
+            let consumed = unsafe chunk.count - Int(stream.value.avail_in)
+            return .init(consumed: consumed, status: consumed == chunk.count ? .awaitingInput : .outputIsFull)
+        }
+
+        /// Emit all pending compressed data, aligned to a byte boundary, without ending the stream.
+        ///
+        /// If this returns `.outputIsFull`, keep more than 6 bytes free to avoid
+        /// emitting repeated flush markers.
+        @inlinable
+        @discardableResult
+        public mutating func flush(
+            into output: inout OutputSpan<UInt8>
+        ) throws(CompressionError<Deflate.Error>) -> StreamStep.Status {
+            guard output.freeCapacity > 0 else { return .outputIsFull }
+
+            unsafe stream.value.avail_in = 0
+            unsafe stream.value.next_in = nil
+            try deflateStep(flag: CZLIB_Z_SYNC_FLUSH, into: &output)
+
+            // zlib signals a complete flush by leaving output space unused.
+            return unsafe stream.value.avail_out != 0 ? .awaitingInput : .outputIsFull
+        }
+
+        @inlinable
+        public mutating func finish(
+            into output: inout OutputSpan<UInt8>
+        ) throws(CompressionError<Deflate.Error>) -> StreamStep.Status {
+            guard !self.isFinished else { return .finished }
+            unsafe stream.value.avail_in = 0
+            guard !output.isFull else { return .outputIsFull }
+
+            let status = try deflateStep(flag: CZLIB_Z_FINISH, into: &output)
+
+            self.isFinished = status == CZLIB_Z_STREAM_END
+            return self.isFinished ? .finished : .outputIsFull
+        }
+
+        /// Discard all stream state and start over, keeping `configuration`.
+        ///
+        /// Any data compressed after this is independent of what came before, so it
+        /// decodes on its own. A stream that was never finished is dropped.
+        @inlinable
+        public mutating func reset() {
+            unsafe czlib_z_deflateReset(&self.stream.value)
+            self.isFinished = false
+        }
+
+        /// Run a single `deflate` call into the free space of `output`.
+        ///
+        /// `output` must have free capacity.
+        @inlinable
+        @discardableResult
+        func deflateStep(
+            flag: Int32,
+            into output: inout OutputSpan<UInt8>
+        ) throws(CompressionError<Deflate.Error>) -> Int32 {
+            let free = output.freeCapacity
+            precondition(free > 0, "Output buffer is full")
+
+            let status = unsafe output.withUnsafeMutableBufferPointer { tail, initialisedCount -> Int32 in
+                guard let base = tail.baseAddress else { return CZLIB_Z_BUF_ERROR }
+
+                unsafe stream.value.avail_out = UInt32(free)
+                unsafe stream.value.next_out = CZlib_voidPtr_to_BytefPtr_mut(base + initialisedCount, free)
+
+                let status = unsafe CZlib.czlib_z_deflate(&stream.value, flag)
+                initialisedCount += free - Int(unsafe stream.value.avail_out)
+                return status
+            }
+
+            switch status {
+            case CZLIB_Z_OK, CZLIB_Z_BUF_ERROR, CZLIB_Z_STREAM_END:
+                return status
+            case CZLIB_Z_MEM_ERROR:
+                throw .init(.insufficientMemory)
+            default:
+                throw .init(.codec, underlying: .init(code: status))
             }
         }
     }

@@ -1,12 +1,12 @@
-import Testing
 import CompressionZstd
+import Testing
 
 @Suite("Zstd Streaming Compression Tests")
 struct ZstdStreamingCompressionTests {
     @Test("Round-trips across formats", arguments: formatRoundTripCases)
     func formats(testCase: FormatRoundTripCase) throws {
         let input = Array(repeating: UInt8(0x61), count: 50_000)
-        var compressor = Zstd.StreamingCompressor(configuration: testCase.compress)
+        var compressor = Zstd.Compressor(configuration: testCase.compress)
         var compressed = [UInt8]()
 
         try compressor.compress(input.span) { chunk in
@@ -16,7 +16,7 @@ struct ZstdStreamingCompressionTests {
             compressed.append(span: chunk)
         }
 
-        var decompressor = Zstd.StreamingDecompressor(configuration: testCase.decompress)
+        var decompressor = Zstd.Decompressor(configuration: testCase.decompress)
         var decompressed = [UInt8]()
 
         for start in stride(from: 0, to: compressed.count, by: 1_024) {
@@ -35,7 +35,7 @@ struct ZstdStreamingCompressionTests {
     @Test("Streaming output decompresses with one-shot Decompressor")
     func streamingOutputDecompressesWithOneShotDecompressor() throws {
         let input = Array(repeating: UInt8(0x61), count: 50_000)
-        var compressor = Zstd.StreamingCompressor()
+        var compressor = Zstd.Compressor()
         var compressed = [UInt8]()
 
         try compressor.compress(input.span) { chunk in
@@ -45,8 +45,7 @@ struct ZstdStreamingCompressionTests {
             compressed.append(span: chunk)
         }
 
-        let decompressor = Zstd.Decompressor()
-        let decompressed = try decompressor.decompress(compressed)
+        let decompressed = try Zstd.Decompressor().decompressAll(compressed)
 
         #expect(decompressed == input)
     }
@@ -54,7 +53,7 @@ struct ZstdStreamingCompressionTests {
     @Test("Compressing incompressible data")
     func compressingIncompressibleData() throws {
         let data = Array(repeating: UInt8.random(in: 0..<255), count: 1 << 20)
-        var compressor = Zstd.StreamingCompressor()
+        var compressor = Zstd.Compressor()
         var compressed = [UInt8]()
 
         for start in stride(from: 0, to: data.count, by: 1_024) {
@@ -68,8 +67,7 @@ struct ZstdStreamingCompressionTests {
             compressed.append(span: chunk)
         }
 
-        let decompressor = Zstd.Decompressor()
-        let decompressed = try decompressor.decompress(compressed)
+        let decompressed = try Zstd.Decompressor().decompressAll(compressed)
 
         #expect(decompressed == data)
     }
@@ -79,12 +77,12 @@ struct ZstdStreamingCompressionTests {
         let firstHalf = Array("The quick brown fox jumps over the lazy dog.".utf8)
         let secondHalf = Array(" Pack my box with five dozen liquor jugs.".utf8)
 
-        var compressor = Zstd.StreamingCompressor(configuration: .default)
+        var compressor = Zstd.Compressor(configuration: .default)
         var output = [UInt8]()
         try compressor.compress(firstHalf.span) { chunk in output.append(span: chunk) }
         try compressor.flush { chunk in output.append(span: chunk) }
 
-        var decompressor = Zstd.StreamingDecompressor(configuration: .default)
+        var decompressor = Zstd.Decompressor(configuration: .default)
         var recovered = [UInt8]()
         try decompressor.decompress(output.span) { chunk in
             recovered.append(span: chunk)
@@ -95,13 +93,13 @@ struct ZstdStreamingCompressionTests {
         try compressor.compress(secondHalf.span) { chunk in output.append(span: chunk) }
         try compressor.finish { chunk in output.append(span: chunk) }
 
-        let full = try Zstd.Decompressor().decompress(output)
+        let full = try Zstd.Decompressor().decompressAll(output)
         #expect(full == firstHalf + secondHalf)
     }
 
     @Test("Flush is safe with no input and is idempotent")
     func flushIdempotent() throws {
-        var compressor = Zstd.StreamingCompressor(configuration: .default)
+        var compressor = Zstd.Compressor(configuration: .default)
         var output = [UInt8]()
         try compressor.flush { chunk in output.append(span: chunk) }
         try compressor.flush { chunk in output.append(span: chunk) }
@@ -110,7 +108,7 @@ struct ZstdStreamingCompressionTests {
         try compressor.compress(payload.span) { chunk in output.append(span: chunk) }
         try compressor.finish { chunk in output.append(span: chunk) }
 
-        #expect(try Zstd.Decompressor().decompress(output) == payload)
+        #expect(try Zstd.Decompressor().decompressAll(output) == payload)
     }
 }
 

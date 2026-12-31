@@ -1,3 +1,4 @@
+import CompressionCore
 import CompressionDeflate
 import Testing
 
@@ -6,9 +7,9 @@ struct DeflateStreamingDecompressionTests {
     @Test("Feed compressed data one byte at a time")
     func byteByByte() throws {
         let input = Array("Byte by byte decompression test!".utf8)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
 
         let output = try [UInt8](capacity: 64 * 1024) { output in
             for byte in compressed {
@@ -22,9 +23,9 @@ struct DeflateStreamingDecompressionTests {
     @Test("Large input calls handler multiple times")
     func largeInputMultipleHandlerCalls() throws {
         let input = [UInt8](repeating: 0, count: 1024 * 1024)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
         var output = [UInt8]()
         output.reserveCapacity(input.count)
 
@@ -43,9 +44,9 @@ struct DeflateStreamingDecompressionTests {
         let input =
             Array("The quick brown fox jumps over the lazy dog. ".utf8)
             + Array(repeating: UInt8(0x00), count: 100_000)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
         var output = [UInt8]()
         output.reserveCapacity(input.count)
 
@@ -64,9 +65,9 @@ struct DeflateStreamingDecompressionTests {
     @Test("Round-trips across formats", arguments: formatRoundTripCases)
     func formats(testCase: FormatRoundTripCase) throws {
         let input = Array(repeating: UInt8(0x61), count: 50_000)
-        let compressed = try Deflate.Compressor(configuration: testCase.compress).compress(input)
+        let compressed = try Deflate.Compressor(configuration: testCase.compress).compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: testCase.decompress)
+        var decompressor = Deflate.Decompressor(configuration: testCase.decompress)
         var output = [UInt8]()
 
         try decompressor.decompress(compressed.span) { chunk in
@@ -78,22 +79,21 @@ struct DeflateStreamingDecompressionTests {
 
     @Test("Corrupt data throws")
     func corruptDataThrows() throws {
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
         let garbage: [UInt8] = [0xFF, 0xFE, 0xFD, 0xFC, 0xFB]
 
-        #expect(throws: Deflate.Error.self) {
-            try garbage.withSpan { span in
-                try decompressor.decompress(span) { _ in }
-            }
+        let error = #expect(throws: DecompressionError<Deflate.Error>.self) {
+            try decompressor.decompress(garbage.span) { _ in }
         }
+        #expect(error?.kind == .corruptData)
     }
 
     @Test("Empty chunk is a no-op")
     func emptyChunkNoOp() throws {
         let input = Array("data after an empty chunk".utf8)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
         var output = [UInt8]()
 
         try decompressor.decompress([UInt8]().span) { _ in
@@ -117,38 +117,38 @@ struct DeflateStreamingDecompressionTests {
     @Test("maxDecompressedSize is enforced on the streaming path")
     func maxDecompressedSizeStreaming() throws {
         let input = [UInt8](repeating: 0, count: 100_000)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(
+        var decompressor = Deflate.Decompressor(
             configuration: .init(maxDecompressedSize: 1_024)
         )
-        #expect(throws: Deflate.Error.maxDecompressedSizeExceeded) {
-            try compressed.withSpan { span in
-                try decompressor.decompress(span) { _ in }
-            }
+        let error = #expect(throws: DecompressionError<Deflate.Error>.self) {
+            try decompressor.decompress(compressed.span) { _ in }
         }
+        #expect(error?.kind == .maxDecompressedSizeExceeded)
     }
 
     @Test("maxDecompressedSize accumulates across chunks")
     func maxDecompressedSizeAcrossChunks() throws {
         let input = [UInt8](repeating: 0, count: 100_000)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor(
+        var decompressor = Deflate.Decompressor(
             configuration: .init(maxDecompressedSize: 1_024)
         )
-        #expect(throws: Deflate.Error.maxDecompressedSizeExceeded) {
+        let error = #expect(throws: DecompressionError<Deflate.Error>.self) {
             for byte in compressed {
                 try decompressor.decompress([byte].span) { _ in }
             }
         }
+        #expect(error?.kind == .maxDecompressedSizeExceeded)
     }
 
     @Test("Appending to an array round-trips across chunks and keeps earlier bytes")
     func appendingRoundTrips() throws {
         let input = pseudoRandomBytes(count: 300_000)
-        let compressed = try Deflate.Compressor().compress(input)
-        var decompressor = Deflate.StreamingDecompressor()
+        let compressed = try Deflate.Compressor().compressAll(input)
+        var decompressor = Deflate.Decompressor()
         var output: [UInt8] = [0xAB]
         for start in stride(from: 0, to: compressed.count, by: 1_000) {
             let end = min(start + 1_000, compressed.count)
@@ -163,8 +163,8 @@ struct DeflateStreamingDecompressionTests {
     func throwingClosureStopsAndRethrows() throws {
         struct WriteError: Error {}
 
-        let compressed = try Deflate.Compressor().compress([UInt8](repeating: 0, count: 1 << 20))
-        var decompressor = Deflate.StreamingDecompressor()
+        let compressed = try Deflate.Compressor().compressAll([UInt8](repeating: 0, count: 1 << 20))
+        var decompressor = Deflate.Decompressor()
         var calls = 0
         #expect(throws: WriteError.self) {
             try decompressor.decompress(compressed.span) { _ in
@@ -181,10 +181,10 @@ struct StreamTerminationTests {
     @Test("Truncated input leaves isFinished false")
     func truncatedStreaming() throws {
         let input = Array(repeating: UInt8(0x61), count: 50_000)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
         let truncated = Array(compressed[..<(compressed.count / 2)])
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
         try decompressor.decompress(truncated.span) { _ in }
         do {
             let finished = decompressor.isFinished
@@ -196,10 +196,11 @@ struct StreamTerminationTests {
     func concatenatedGzipMembersChunked() throws {
         let first = Array("first member, ".utf8)
         let second = Array("second member".utf8)
-        let compressor = Deflate.Compressor(configuration: .gzip())
-        let compressed = try compressor.compress(first) + compressor.compress(second)
+        let compressed =
+            try Deflate.Compressor(configuration: .gzip()).compressAll(first)
+            + Deflate.Compressor(configuration: .gzip()).compressAll(second)
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .gzip())
+        var decompressor = Deflate.Decompressor(configuration: .gzip())
         var output = [UInt8]()
         for byte in compressed {
             try decompressor.decompress([byte].span) { chunk in
@@ -220,14 +221,14 @@ struct StreamTerminationTests {
     func endOfStreamInsideLaterChunk(testCase: FormatRoundTripCase, streamBytesInSecondChunk: Int) throws {
         let input = Array(repeating: Array("The quick brown fox jumps over the lazy dog. ".utf8), count: 200)
             .flatMap { $0 }
-        let compressed = try Deflate.Compressor(configuration: testCase.compress).compress(input)
+        let compressed = try Deflate.Compressor(configuration: testCase.compress).compressAll(input)
         let trailer: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
 
         let split = compressed.count - streamBytesInSecondChunk
         let firstChunk = Array(compressed[..<split])
         let secondChunk = Array(compressed[split...]) + trailer
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: testCase.decompress)
+        var decompressor = Deflate.Decompressor(configuration: testCase.decompress)
         var output = [UInt8]()
 
         let firstConsumed = try decompressor.decompress(firstChunk.span) { chunk in
@@ -254,9 +255,9 @@ struct StreamTerminationTests {
     @Test("Decompressing the whole stream returns correct count")
     func decompressingWholeStreamCount() throws {
         let input = Array("The quick brown fox jumps over the lazy dog. ".utf8)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var output = Deflate.StreamingDecompressor()
+        var output = Deflate.Decompressor()
         #expect(try output.decompress(compressed.span) { _ in } == compressed.count)
     }
 
@@ -265,9 +266,9 @@ struct StreamTerminationTests {
         let input =
             Array("The quick brown fox jumps over the lazy dog. ".utf8)
             + Array(repeating: UInt8(0x00), count: 100_000)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
 
-        var decompressor = Deflate.StreamingDecompressor()
+        var decompressor = Deflate.Decompressor()
 
         var offset = 0
         var sum = 0
@@ -285,11 +286,11 @@ struct StreamTerminationTests {
     @Test("Decompressing stream + tail bytes returns correct count")
     func decompressingStreamPlusTailBytesCount() throws {
         let input = Array("The quick brown fox jumps over the lazy dog. ".utf8)
-        let compressed = try Deflate.Compressor().compress(input)
+        let compressed = try Deflate.Compressor().compressAll(input)
         let trailingBytes = [UInt8](repeating: .random(in: 0..<255), count: 100)
         let compressedWithTrailingBytes = compressed + trailingBytes
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .init(trailingDataPolicy: .stop))
+        var decompressor = Deflate.Decompressor(configuration: .init(trailingDataPolicy: .stop))
         var step: StreamStep?
         _ = try [UInt8](capacity: 64 * 1024) { output in
             step = try decompressor.decompress(compressedWithTrailingBytes.span, into: &output)
@@ -312,14 +313,14 @@ struct StreamTerminationTests {
             input[i] = UInt8(rng >> 56)
         }
 
-        let compressed = try Deflate.Compressor().compress(input)
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        let compressed = try Deflate.Compressor().compressAll(input)
+        var decompressor = Deflate.Decompressor(configuration: .default)
 
         var output = [UInt8]()
         var rest = compressed[...]
         var round = 0
         while !decompressor.isFinished {
-            let piece = try [UInt8](capacity: 1024) { out throws(Deflate.Error) in
+            let piece = try [UInt8](capacity: 1024) { out throws(DecompressionError<Deflate.Error>) in
                 let consumed = try decompressor.decompress(rest.span, into: &out).consumed
                 rest = rest.dropFirst(consumed)
             }

@@ -1,10 +1,5 @@
-/// Algorithm-specific compression tuning. Each algorithm defines its own configuration types.
-public protocol CompressionParameters: Sendable {
-    associatedtype Algorithm: CompressionAlgorithm where Algorithm.CompressionConfiguration == Self
-}
-
 /// Algorithm-specific decompression tuning. Each algorithm defines its own configuration types.
-public protocol DecompressionParameters: Sendable {
+public protocol DecompressorConfiguration: Sendable {
     associatedtype Algorithm: CompressionAlgorithm where Algorithm.DecompressionConfiguration == Self
 
     /// Maximum amount of data we allow to be decompressed.

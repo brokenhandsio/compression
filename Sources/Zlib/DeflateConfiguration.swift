@@ -1,7 +1,7 @@
 import CZlib
 import CompressionCore
 
-extension CompressionParameters where Self == Deflate.CompressionConfiguration {
+extension CompressorConfiguration where Self == Deflate.CompressionConfiguration {
     /// zlib framing (RFC 1950). Suitable for general use, PNG, and HTTP `Content-Encoding: deflate`.
     public static func zlib(
         level: Deflate.Level = .default,
@@ -30,7 +30,7 @@ extension CompressionParameters where Self == Deflate.CompressionConfiguration {
     }
 }
 
-extension DecompressionParameters where Self == Deflate.DecompressionConfiguration {
+extension DecompressorConfiguration where Self == Deflate.DecompressionConfiguration {
     /// zlib framing (RFC 1950).
     public static func zlib(
         maxDecompressedSize: Int? = nil,
@@ -57,7 +57,7 @@ extension DecompressionParameters where Self == Deflate.DecompressionConfigurati
 }
 
 extension Deflate {
-    public struct CompressionConfiguration: CompressionParameters {
+    public struct CompressionConfiguration: CompressorConfiguration {
         public typealias Algorithm = Deflate
 
         public var level: Level
@@ -88,7 +88,7 @@ extension Deflate {
         public static let `default` = Self()
     }
 
-    public struct DecompressionConfiguration: DecompressionParameters {
+    public struct DecompressionConfiguration: DecompressorConfiguration {
         public typealias Algorithm = Deflate
 
         /// Deflate format.

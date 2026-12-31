@@ -27,11 +27,11 @@ func inflateBenchmarks() {
         }
     }
 
-    // Measures full lifecycle including StreamingDecompressor init per iteration.
+    // Measures full lifecycle including Decompressor init per iteration.
     for chunkSize in [4_096, 32_768, 262_144] {
         Benchmark("StreamingDecompress/zlib/1MB/\(chunkSize / 1_024)KB-chunks") { benchmark in
             for _ in benchmark.scaledIterations {
-                var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+                var decompressor = Deflate.Decompressor(configuration: .default)
                 var output = [UInt8]()
                 output.reserveCapacity(compressible1MB.count)
                 var offset = 0

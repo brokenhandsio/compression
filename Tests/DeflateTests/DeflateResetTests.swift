@@ -20,7 +20,7 @@ private func bytes(_ span: Span<UInt8>) -> [UInt8] {
 struct DeflateResetTests {
     @Test("A stream compressed after reset decodes on its own")
     func streamAfterResetIsSelfContained() throws {
-        var compressor = Deflate.StreamingCompressor()
+        var compressor = Deflate.Compressor()
         var firstStream = [UInt8]()
         var secondStream = [UInt8]()
 
@@ -37,7 +37,7 @@ struct DeflateResetTests {
 
     @Test("reset discards a stream that was never finished")
     func resetDiscardsUnfinishedStream() throws {
-        var compressor = Deflate.StreamingCompressor()
+        var compressor = Deflate.Compressor()
         var discarded = [UInt8]()
         try compressor.compress(payload.span) { discarded += bytes($0) }
 
@@ -54,7 +54,7 @@ struct DeflateResetTests {
     func resetKeepsConfiguration() throws {
         let configuration = Deflate.CompressionConfiguration(level: .best, format: .gzip)
 
-        var reused = Deflate.StreamingCompressor(configuration: configuration)
+        var reused = Deflate.Compressor(configuration: configuration)
         var throwaway = [UInt8]()
         try reused.compress(payload.span) { throwaway += bytes($0) }
         try reused.finish { throwaway += bytes($0) }
@@ -63,7 +63,7 @@ struct DeflateResetTests {
         try reused.compress(payload.span) { reusedStream += bytes($0) }
         try reused.finish { reusedStream += bytes($0) }
 
-        var fresh = Deflate.StreamingCompressor(configuration: configuration)
+        var fresh = Deflate.Compressor(configuration: configuration)
         var freshStream = [UInt8]()
         try fresh.compress(payload.span) { freshStream += bytes($0) }
         try fresh.finish { freshStream += bytes($0) }
@@ -76,7 +76,7 @@ struct DeflateResetTests {
     @Test("After reset a second independent stream decodes")
     func resetAllowsASecondStream() throws {
         let stream = try Deflate.Compressor().compress(payload)
-        var decompressor = Deflate.StreamingDecompressor()
+        var decompressor = Deflate.Decompressor()
 
         var first = [UInt8]()
         try decompressor.decompress(stream.span) { first += bytes($0) }
@@ -102,7 +102,7 @@ struct DeflateResetTests {
     func resetClearsTheByteCount() throws {
         let stream = try Deflate.Compressor().compress(payload)
         let configuration = Deflate.DecompressionConfiguration(maxDecompressedSize: payload.count)
-        var decompressor = Deflate.StreamingDecompressor(configuration: configuration)
+        var decompressor = Deflate.Decompressor(configuration: configuration)
 
         var first = [UInt8]()
         try decompressor.decompress(stream.span) { first += bytes($0) }
@@ -118,7 +118,7 @@ struct DeflateResetTests {
     @Test("reset discards a partially fed stream")
     func resetDiscardsPartialInput() throws {
         let stream = try Deflate.Compressor().compress(payload)
-        var decompressor = Deflate.StreamingDecompressor()
+        var decompressor = Deflate.Decompressor()
 
         var partial = [UInt8]()
         try decompressor.decompress(Array(stream.prefix(stream.count / 2)).span) { partial += bytes($0) }

@@ -10,7 +10,7 @@ struct DeflateStreamStepTests {
         let input = pseudoRandomBytes(count: 50_000) + [UInt8](repeating: 0x41, count: 50_000)
         var rounds = 0
 
-        var compressor = Deflate.StreamingCompressor()
+        var compressor = Deflate.Compressor()
         var compressed = [UInt8]()
         for start in stride(from: 0, to: input.count, by: chunkSize) {
             let end = min(start + chunkSize, input.count)
@@ -61,7 +61,7 @@ struct DeflateStreamStepTests {
             }
         }
 
-        var decompressor = Deflate.StreamingDecompressor()
+        var decompressor = Deflate.Decompressor()
         var output = [UInt8]()
         var sawFinished = false
         for start in stride(from: 0, to: compressed.count, by: chunkSize) {

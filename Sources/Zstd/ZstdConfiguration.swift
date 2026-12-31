@@ -1,7 +1,7 @@
 import CZstd
 import CompressionCore
 
-extension CompressionParameters where Self == Zstd.CompressionConfiguration {
+extension CompressorConfiguration where Self == Zstd.CompressionConfiguration {
     /// zstd framing (RFC 8878).
     public static func zstd(
         level: Zstd.CompressionConfiguration.Level = .default,
@@ -11,7 +11,7 @@ extension CompressionParameters where Self == Zstd.CompressionConfiguration {
     }
 }
 
-extension DecompressionParameters where Self == Zstd.DecompressionConfiguration {
+extension DecompressorConfiguration where Self == Zstd.DecompressionConfiguration {
     /// zstd framing (RFC 8878).
     public static func zstd(
         windowLogMax: Int? = nil,
@@ -29,7 +29,7 @@ extension DecompressionParameters where Self == Zstd.DecompressionConfiguration 
 }
 
 extension Zstd {
-    public struct CompressionConfiguration: CompressionParameters {
+    public struct CompressionConfiguration: CompressorConfiguration {
         public typealias Algorithm = Zstd
 
         /// How hard zstd looks for repeated data.
@@ -84,7 +84,7 @@ extension Zstd {
         public var level: Level
     }
 
-    public struct DecompressionConfiguration: DecompressionParameters {
+    public struct DecompressionConfiguration: DecompressorConfiguration {
         public typealias Algorithm = Zstd
 
         public static let `default` = Self()

@@ -12,7 +12,7 @@ struct StreamingRoundTripTests {
             input[i] = UInt8(rng >> 56)
         }
 
-        var compressor = Deflate.StreamingCompressor(configuration: .default)
+        var compressor = Deflate.Compressor(configuration: .default)
         var compressed = [UInt8]()
 
         try compressor.compress(input.span) { chunk in
@@ -22,7 +22,7 @@ struct StreamingRoundTripTests {
             compressed.append(span: chunk)
         }
 
-        var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+        var decompressor = Deflate.Decompressor(configuration: .default)
 
         var output = [UInt8]()
         var rest = compressed[...]

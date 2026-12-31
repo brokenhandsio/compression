@@ -111,7 +111,7 @@ func silesiaBenchmarks() {
             output.reserveCapacity(mozilla.count)
             for _ in benchmark.scaledIterations {
                 output.removeAll(keepingCapacity: true)
-                var compressor = Deflate.StreamingCompressor(configuration: .default)
+                var compressor = Deflate.Compressor(configuration: .default)
                 var offset = 0
                 while offset < mozilla.count {
                     let end = min(mozilla.count, offset + chunkSize)
@@ -140,7 +140,7 @@ func silesiaBenchmarks() {
             output.reserveCapacity(mozilla.count)
             for _ in benchmark.scaledIterations {
                 output.removeAll(keepingCapacity: true)
-                var decompressor = Deflate.StreamingDecompressor(configuration: .default)
+                var decompressor = Deflate.Decompressor(configuration: .default)
                 var offset = 0
                 while offset < mozillaCompressed.count {
                     let end = min(mozillaCompressed.count, offset + chunkSize)

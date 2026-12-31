@@ -11,7 +11,7 @@ struct ZstdStreamStepTests {
         let input = pseudoRandomBytes(count: 50_000) + [UInt8](repeating: 0x41, count: 50_000)
         var rounds = 0
 
-        var compressor = Zstd.StreamingCompressor()
+        var compressor = Zstd.Compressor()
         var compressed = [UInt8]()
         for start in stride(from: 0, to: input.count, by: chunkSize) {
             let end = min(start + chunkSize, input.count)
@@ -62,7 +62,7 @@ struct ZstdStreamStepTests {
             }
         }
 
-        var decompressor = Zstd.StreamingDecompressor()
+        var decompressor = Zstd.Decompressor()
         var output = [UInt8]()
         var sawFinished = false
         for start in stride(from: 0, to: compressed.count, by: chunkSize) {

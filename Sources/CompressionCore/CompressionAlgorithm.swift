@@ -4,28 +4,14 @@
 /// `OneShotDecompressionAlgorithm`, `StreamingCompressionAlgorithm`, and/or
 /// `StreamingDecompressionAlgorithm`.
 public protocol CompressionAlgorithm: Sendable {
-    associatedtype CompressionConfiguration: CompressionParameters
-    associatedtype DecompressionConfiguration: DecompressionParameters
-}
+    associatedtype CodecError: Error & Sendable
 
-/// An algorithm that supports buffer-to-buffer compression.
-public protocol OneShotCompressionAlgorithm: CompressionAlgorithm {
-    associatedtype Compressor: CompressionCore.Compressor where Compressor.Configuration == CompressionConfiguration
-}
+    associatedtype CompressionConfiguration: CompressorConfiguration
+    associatedtype DecompressionConfiguration: DecompressorConfiguration
 
-/// An algorithm that supports buffer-to-buffer decompression.
-public protocol OneShotDecompressionAlgorithm: CompressionAlgorithm {
-    associatedtype Decompressor: CompressionCore.Decompressor where Decompressor.Configuration == DecompressionConfiguration
-}
+    associatedtype Compressor: ~Copyable & CompressionCore.Compressor where Compressor.Configuration == CompressionConfiguration
+    associatedtype Decompressor: ~Copyable & CompressionCore.Decompressor where Decompressor.Configuration == DecompressionConfiguration
 
-/// An algorithm that supports incremental, chunked compression.
-public protocol StreamingCompressionAlgorithm: CompressionAlgorithm {
-    associatedtype StreamingCompressor: ~Copyable & CompressionCore.StreamingCompressor
-    where StreamingCompressor.Configuration == CompressionConfiguration
-}
-
-/// An algorithm that supports incremental, chunked decompression.
-public protocol StreamingDecompressionAlgorithm: CompressionAlgorithm {
-    associatedtype StreamingDecompressor: ~Copyable & CompressionCore.StreamingDecompressor
-    where StreamingDecompressor.Configuration == DecompressionConfiguration
+    associatedtype CompressorFactory: CompressionCore.CompressorFactory
+    associatedtype DecompressorFactory: CompressionCore.DecompressorFactory
 }

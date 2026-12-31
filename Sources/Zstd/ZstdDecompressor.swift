@@ -1,93 +1,166 @@
 import CZstd
 public import CompressionCore
 
-extension Zstd: OneShotDecompressionAlgorithm {
-    public struct Decompressor: CompressionCore.Decompressor {
+extension Zstd {
+    public struct Decompressor: CompressionCore.Decompressor, ~Copyable {
         public let configuration: DecompressionConfiguration
+
+        @usableFromInline
+        var stream: ZstdStreamBox
+
+        @usableFromInline
+        var decompressedBytesCount: Int
+
+        @usableFromInline
+        var hasStoredOutput: Bool
+
+        @usableFromInline
+        var _isFinished: Bool
+        /// True once end-of-stream has been observed.
+        /// Resets to `false` when a concatenated stream starts a new member.
+        public internal(set) var isFinished: Bool {
+            @inlinable
+            get { _isFinished }
+            @usableFromInline
+            set { _isFinished = newValue }
+        }
 
         public init(configuration: DecompressionConfiguration = .default) {
             self.configuration = configuration
+            self.decompressedBytesCount = 0
+            self._isFinished = false
+            self.hasStoredOutput = false
+
+            self.stream = .decompression()
+            unsafe Zstd.preconditionCheck(ZSTD_DCtx_setParameter(stream.value, ZSTD_d_windowLogMax, configuration.effectiveWindowLogMax))
         }
 
-        public func decompress(_ input: some CompressibleInput) throws(Zstd.Error) -> [UInt8] {
-            try input.withSpan { inputSpan throws(Zstd.Error) in
-                let declared = try getDecompressedSize(from: inputSpan)
+        deinit {
+            unsafe ZSTD_freeDCtx(stream.value)
+        }
 
-                if declared != ZSTD_CONTENTSIZE_UNKNOWN,
-                    let capacity = Int(exactly: declared),
-                    self.configuration.trailingDataPolicy == .concatenate  // if we're not concatenating, go to the stream fallback
-                {
-                    if let max = self.configuration.maxDecompressedSize, capacity > max {
-                        throw .maxDecompressedSizeExceeded
-                    }
+        @inlinable
+        public mutating func decompress(
+            _ chunk: Span<UInt8>, into output: inout OutputSpan<UInt8>
+        ) throws(DecompressionError<Zstd.Error>) -> StreamStep {
+            var consumed = 0
 
-                    if let expectedContentSize = self.configuration.expectedContentSize, expectedContentSize != capacity {
-                        throw .contentSizeMismatch(expected: expectedContentSize, actual: capacity)
-                    }
+            while true {
+                // Nowhere to write, return so we get a new buffer
+                if output.isFull {
+                    self.hasStoredOutput = true
+                    return .init(consumed: consumed, status: .outputIsFull)
+                }
+                // Nothing to compress, request more data
+                if chunk.extracting(consumed...).isEmpty && (!self.hasStoredOutput || self._isFinished) {
+                    return .init(consumed: consumed, status: self._isFinished ? .finished : .awaitingInput)
+                }
+                self.hasStoredOutput = false
 
-                    return try [UInt8](capacity: capacity) { output throws(Zstd.Error) in
-                        try decompress(inputSpan, into: &output)
+                // We got new bytes and a place to write them:
+                // we're not done even if we were before, but check if the policy allows it
+                if _isFinished {
+                    switch self.configuration.trailingDataPolicy {
+                    case .concatenate: self._isFinished = false
+                    case .reject: throw .init(.unexpectedTrailingData)
+                    case .stop: return .init(consumed: consumed, status: .finished)
                     }
                 }
 
-                // If we have no declared size, which is usual for streamed inputs,
-                // use the streaming decompressor
-                var decompressor = Zstd.StreamingDecompressor(configuration: configuration)
-                var output = [UInt8]()
-                output.reserveCapacity(min(inputSpan.count * 4, 1 << 20))
-                try decompressor.decompress(inputSpan, appendingTo: &output)
-                guard decompressor.isFinished else { throw .truncatedInput }
-                return output
-            }
-        }
+                let result = unsafe output.withUnsafeMutableBufferPointer { tail, initialisedCount -> CZstd_StreamResult? in
+                    let free = tail.count - initialisedCount
+                    guard free > 0, let base = tail.baseAddress else { return nil }
 
-        func getDecompressedSize(from span: Span<UInt8>) throws(Zstd.Error) -> UInt64 {
-            guard !span.isEmpty else { throw .corruptData }
-            var totalSize: UInt64 = 0
-            var i = 0
-            // if there's joint frames we need to traverse them all and sum their contentSize
-            while i < span.count {
-                let remaining = span.extracting(i...)
-                let frameLength = try Zstd.check(CZstd_findFrameCompressedSize(remaining))
-                guard frameLength > 0, frameLength <= remaining.count else { throw .corruptData }
+                    let result = unsafe CZstd_decompressStream(
+                        self.stream.value,
+                        base.advanced(by: initialisedCount),
+                        free,
+                        chunk.extracting(consumed...)
+                    )
 
-                let contentSize = CZstd_getFrameContentSize(remaining)
-                guard contentSize != ZSTD_CONTENTSIZE_ERROR else { throw .corruptData }
-                guard contentSize != ZSTD_CONTENTSIZE_UNKNOWN else { return contentSize }
-
-                let (sum, overflow) = totalSize.addingReportingOverflow(contentSize)
-                guard !overflow else { throw .corruptData }
-
-                totalSize = sum
-                i += frameLength
-            }
-
-            return totalSize
-        }
-
-        public func decompress(_ input: some CompressionCore.CompressibleInput, into output: inout OutputSpan<UInt8>) throws(Zstd.Error) {
-            try input.withSpan { inputSpan throws(Zstd.Error) in
-                try decompress(inputSpan, into: &output)
-            }
-        }
-
-        public func decompress(_ input: Span<UInt8>, into output: inout OutputSpan<UInt8>) throws(Zstd.Error) {
-            guard let dctx = unsafe ZSTD_createDCtx() else { throw .insufficientMemory }
-            defer { _ = unsafe ZSTD_freeDCtx(dctx) }
-
-            unsafe try Zstd.check(ZSTD_DCtx_setParameter(dctx, ZSTD_d_windowLogMax, configuration.effectiveWindowLogMax))
-
-            try unsafe output.withUnsafeMutableBufferPointer { outputPtr, initCount throws(Zstd.Error) in
-                var dst = unsafe MutableSpan(_unsafeElements: outputPtr.extracting(initCount...))
-                let status = unsafe CZstd_decompressDCtx(dctx, &dst, input)
-                try Zstd.check(status)
-
-                if let maxDecompressedSize = configuration.maxDecompressedSize, status > maxDecompressedSize {
-                    throw .maxDecompressedSizeExceeded
+                    initialisedCount += result.produced
+                    return result
+                }
+                // Nowhere to write: return so the caller can drain the buffer
+                guard let result else {
+                    self.hasStoredOutput = true
+                    return .init(consumed: consumed, status: .outputIsFull)
                 }
 
-                initCount += status
+                do {
+                    try Zstd.check(result.status)
+                } catch {
+                    throw .init(.codec, underlying: error)
+                }
+                consumed += result.consumed
+
+                self.decompressedBytesCount += result.produced
+                if let max = configuration.maxDecompressedSize, self.decompressedBytesCount > max {
+                    throw .init(.maxDecompressedSizeExceeded)
+                }
+
+                // Zstd says we're done
+                if result.status == 0 {
+                    if consumed > chunk.count {
+                        preconditionFailure("This should be impossible: we cannot have consumed more bytes than the input has")
+                    }
+
+                    // We're done with the current frame
+                    if consumed == chunk.count {
+                        self._isFinished = true
+                        if let expectedContentSize = self.configuration.expectedContentSize,
+                            self.decompressedBytesCount != expectedContentSize
+                        {
+                            // If we expect concatenation, we might not be done,
+                            // and the `expectedContentSize` might refer to the total size and not the single frame's
+                            if self.configuration.trailingDataPolicy == .concatenate, self.decompressedBytesCount < expectedContentSize {
+                                self._isFinished = false
+                            } else {
+                                throw .init(.contentSizeMismatch(expected: expectedContentSize, actual: self.decompressedBytesCount))
+                            }
+                        }
+
+                        return .init(consumed: consumed, status: .finished)
+                    }
+
+                    // Not quite done yet: there's more data in the input
+                    switch configuration.trailingDataPolicy {
+                    case .reject:
+                        // If we don't allow for exstra trailing data, throw
+                        self._isFinished = true
+                        throw .init(.unexpectedTrailingData)
+
+                    case .stop:
+                        // If we want to stop after reaching a frame's end, return
+                        self._isFinished = true
+
+                        if let expectedContentSize = configuration.expectedContentSize {
+                            guard decompressedBytesCount == expectedContentSize else {
+                                throw .init(.contentSizeMismatch(expected: expectedContentSize, actual: decompressedBytesCount))
+                            }
+                        }
+
+                        return .init(consumed: consumed, status: .finished)
+
+                    case .concatenate:
+                        // If we want to concatenate frames, continue
+                        self._isFinished = false
+                    }
+                }
+
+                // Room left and no frame end: zstd used all the input and wrote everything it had
+                if consumed == chunk.count, !output.isFull {
+                    return .init(consumed: consumed, status: .awaitingInput)
+                }
             }
+        }
+
+        @inlinable
+        public mutating func reset() {
+            unsafe ZSTD_DCtx_reset(self.stream.value, ZSTD_reset_session_only)
+            self.hasStoredOutput = false
+            self._isFinished = false
+            self.decompressedBytesCount = 0
         }
     }
 }

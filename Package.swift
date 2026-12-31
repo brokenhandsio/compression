@@ -19,21 +19,10 @@ let package = Package(
             name: "CompressionZstd",
             targets: ["CompressionZstd"]
         ),
-        .library(
-            name: "CompressionFoundationCompat",
-            targets: ["CompressionCore", "CompressionFoundationCompat"]
-        ),
     ],
     targets: [
         .target(
             name: "CompressionCore",
-            swiftSettings: swiftSettings
-        ),
-        .target(
-            name: "CompressionFoundationCompat",
-            dependencies: [
-                .target(name: "CompressionCore")
-            ],
             swiftSettings: swiftSettings
         ),
         .target(

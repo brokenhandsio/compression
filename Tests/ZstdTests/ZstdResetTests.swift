@@ -1,5 +1,5 @@
-import Testing
 import CompressionZstd
+import Testing
 
 /// 4 KB of repetitive text. Both payloads are identical so that, if `reset()`
 /// left the previous frame's match history in place, the second frame would be
@@ -23,8 +23,9 @@ private func bytes(_ span: Span<UInt8>) -> [UInt8] {
 struct ZstdResetTests {
     @Test("A frame compressed after reset decodes on its own")
     func frameAfterResetIsSelfContained() throws {
-        var compressor = Zstd.StreamingCompressor()
-        var firstFrame = [UInt8](), secondFrame = [UInt8]()
+        var compressor = Zstd.Compressor()
+        var firstFrame = [UInt8]()
+        var secondFrame = [UInt8]()
 
         try compressor.compress(payload.span) { firstFrame += bytes($0) }
         try compressor.finish { firstFrame += bytes($0) }
@@ -39,7 +40,7 @@ struct ZstdResetTests {
 
     @Test("reset discards a frame that was never finished")
     func resetDiscardsUnfinishedFrame() throws {
-        var compressor = Zstd.StreamingCompressor()
+        var compressor = Zstd.Compressor()
         var discarded = [UInt8]()
         try compressor.compress(payload.span) { discarded += bytes($0) }
 
@@ -56,7 +57,7 @@ struct ZstdResetTests {
     func resetKeepsConfiguration() throws {
         let configuration = Zstd.CompressionConfiguration(strategy: .btopt, level: 9)
 
-        var reused = Zstd.StreamingCompressor(configuration: configuration)
+        var reused = Zstd.Compressor(configuration: configuration)
         var throwaway = [UInt8]()
         try reused.compress(payload.span) { throwaway += bytes($0) }
         try reused.finish { throwaway += bytes($0) }
@@ -65,7 +66,7 @@ struct ZstdResetTests {
         try reused.compress(payload.span) { reusedFrame += bytes($0) }
         try reused.finish { reusedFrame += bytes($0) }
 
-        var fresh = Zstd.StreamingCompressor(configuration: configuration)
+        var fresh = Zstd.Compressor(configuration: configuration)
         var freshFrame = [UInt8]()
         try fresh.compress(payload.span) { freshFrame += bytes($0) }
         try fresh.finish { freshFrame += bytes($0) }
@@ -76,8 +77,8 @@ struct ZstdResetTests {
 
     @Test("After reset a second independent stream decodes")
     func resetAllowsASecondStream() throws {
-        let frame = try Zstd.Compressor().compress(payload)
-        var decompressor = Zstd.StreamingDecompressor()
+        let frame = try Zstd.Compressor().compressAll(payload.span)
+        var decompressor = Zstd.Decompressor()
 
         var first = [UInt8]()
         try decompressor.decompress(frame.span) { first += bytes($0) }
@@ -101,11 +102,11 @@ struct ZstdResetTests {
     /// before it and trips `maxDecompressedSize` on a stream that is within the limit.
     @Test("reset clears the byte count so maxDecompressedSize applies per stream")
     func resetClearsTheByteCount() throws {
-        let frame = try Zstd.Compressor().compress(payload)
+        let frame = try Zstd.Compressor().compressAll(payload)
         let configuration = Zstd.DecompressionConfiguration(
             maxDecompressedSize: payload.count
         )
-        var decompressor = Zstd.StreamingDecompressor(configuration: configuration)
+        var decompressor = Zstd.Decompressor(configuration: configuration)
 
         var first = [UInt8]()
         try decompressor.decompress(frame.span) { first += bytes($0) }
@@ -120,8 +121,8 @@ struct ZstdResetTests {
 
     @Test("reset discards a partially fed stream")
     func resetDiscardsPartialInput() throws {
-        let frame = try Zstd.Compressor().compress(payload)
-        var decompressor = Zstd.StreamingDecompressor()
+        let frame = try Zstd.Compressor().compressAll(payload)
+        var decompressor = Zstd.Decompressor()
 
         var partial = [UInt8]()
         try decompressor.decompress(Array(frame.prefix(frame.count / 2)).span) { partial += bytes($0) }

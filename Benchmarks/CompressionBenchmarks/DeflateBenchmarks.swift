@@ -60,7 +60,7 @@ func deflateBenchmarks() {
     for chunkSize in [4_096, 32_768, 262_144] {
         Benchmark("StreamingCompress/zlib/1MB/\(chunkSize / 1_024)KB-chunks") { benchmark in
             for _ in benchmark.scaledIterations {
-                var compressor = try Deflate.StreamingCompressor(configuration: .default)
+                var compressor = try Deflate.Compressor(configuration: .default)
                 var output = [UInt8]()
                 var offset = 0
                 while offset < compressible1MB.count {
